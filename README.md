@@ -1,4 +1,34 @@
-# campus-app — final project template
+# Parking permits — dv-darkhan-kunanbai-3312 campus platform
+
+CSS4003 DevOps 2 final project (Narxoz University), Darkhan Kunanbai (s23068152).
+A FastAPI service that stores **parking permits** (title = plate / permit holder,
+description = zone and validity), deployed and operated on AWS (Learner Lab,
+`us-east-1`) with Terraform, k3s, a self-hosted MySQL, CI/CD, monitoring and logging.
+
+## My variant
+
+| Field | Value | Where it is applied |
+|---|---|---|
+| theme | Parking permits | `APP_NAME`, this README |
+| resource_prefix | `dv-darkhan-kunanbai-3312` | every AWS and Kubernetes resource name |
+| vpc_cidr | `10.230.0.0/16` | `infra/terraform` VPC and subnets |
+| db_engine | mysql (self-hosted) | DB VM in the private subnet |
+| clickhouse_required | no | `CLICKHOUSE_URL` stays unset |
+| cluster | k3s-2-nodes | one k3s server + one agent VM |
+| logging_stack | cloud-logging-fluentbit | Fluent Bit -> CloudWatch Logs |
+| password_min_length | 12 | MySQL `validate_password`, app checker, CI job |
+| password_require_symbol | yes | same three places |
+| hpa_cpu_target | 70 % | `k8s/hpa.yaml` |
+| alert_error_rate_pct | 2 % | Prometheus alert rules |
+| alert_p95_ms | 700 ms | Prometheus alert rules |
+| backup_cron_utc | `49 3 * * *` | backup CronJob / timer |
+| backup_retention_days | 14 | S3 lifecycle rule on the backup bucket |
+
+---
+
+## Template documentation
+
+### campus-app (template)
 
 > **CSS4003 DevOps 2 — Final Project template (Narxoz University).** Click **“Use this template”** to create your own public repo.
 > Assignment: [final-project.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project.pdf) · Rubric: [final-project-rubric.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-rubric.pdf) · Report template: [final-project-report-template.pdf](https://weeebdev-edu.github.io/css4003/pdfs/final-project-report-template.pdf) · Free tier guide: [free-tier-guide.pdf](https://weeebdev-edu.github.io/css4003/pdfs/free-tier-guide.pdf)
