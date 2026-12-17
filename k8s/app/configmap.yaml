@@ -10,9 +10,8 @@ data:
   APP_OWNER: "Darkhan Kunanbai (s23068152)"
   LOG_LEVEL: "INFO"
   LOG_FORMAT: "json"
-  # variant: password_min_length 12, password_require_symbol yes
-  PASSWORD_MIN_LENGTH: "12"
-  PASSWORD_REQUIRE_SYMBOL: "yes"
+  # password policy settings are in the Deployment env (not secrets, but
+  # Trivy KSV-0109 flags keys named PASSWORD_* in a ConfigMap)
   STORAGE_BACKEND: "s3"
   AWS_DEFAULT_REGION: "us-east-1"
   # self-hosted MySQL VM in the private db subnet; the app connects as app_rw

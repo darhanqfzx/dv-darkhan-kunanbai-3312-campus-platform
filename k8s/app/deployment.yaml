@@ -48,6 +48,11 @@ spec:
             - configMapRef: { name: dv-darkhan-kunanbai-3312-app-config }
             - configMapRef: { name: dv-darkhan-kunanbai-3312-app-runtime } # BUCKET, APP_VERSION, GIT_SHA (written by ops/deploy.sh)
           env:
+            # variant: password_min_length 12, password_require_symbol yes
+            - name: PASSWORD_MIN_LENGTH
+              value: "12"
+            - name: PASSWORD_REQUIRE_SYMBOL
+              value: "yes"
             - name: DB_PASSWORD_FILE
               value: /run/secrets/app/db-password
             - name: SECRET_KEY_FILE
