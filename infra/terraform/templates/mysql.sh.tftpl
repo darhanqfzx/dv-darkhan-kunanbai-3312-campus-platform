@@ -1,0 +1,166 @@
+#!/bin/bash
+# MySQL VM bootstrap (rendered by Terraform). Self-hosted MySQL 8.4 with the
+# variant password policy, least-privilege roles, exporters and nightly backups.
+# Passwords are generated here and stored only in SSM Parameter Store.
+set -euo pipefail
+exec > >(tee -a /var/log/parking-bootstrap.log) 2>&1
+echo "bootstrap start $(date -u +%FT%TZ)"
+
+PREFIX="${prefix}"
+REGION="${region}"
+BUCKET="${bucket}"
+APP_HOSTS="${app_cidr}"
+
+param() { aws ssm get-parameter --region "$REGION" --with-decryption --name "/$PREFIX/$1" --query Parameter.Value --output text; }
+put() { aws ssm put-parameter --region "$REGION" --type SecureString --overwrite --name "/$PREFIX/$1" --value "$2" >/dev/null; }
+# 20 random alphanumerics + "-Pk7_" => upper, lower, digit and symbol, length 25 (>= 12)
+genpw() { echo "$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 20)-Pk7_"; }
+get_or_create() { local v; v=$(param "$1"); if [ "$v" = "PLACEHOLDER" ]; then v=$(genpw); put "$1" "$v"; fi; echo "$v"; }
+
+hostnamectl set-hostname "$PREFIX-mysql"
+
+# ---------- MySQL 8.4 community server ----------
+dnf install -y https://dev.mysql.com/get/mysql84-community-release-el9-1.noarch.rpm \
+  || { rpm --import https://repo.mysql.com/RPM-GPG-KEY-mysql-2023; dnf install -y https://dev.mysql.com/get/mysql84-community-release-el9-1.noarch.rpm; }
+dnf install -y mysql-community-server
+
+cat > /etc/my.cnf.d/parking.cnf <<'EOF'
+[mysqld]
+bind-address = 0.0.0.0
+# variant: password_min_length = 12, password_require_symbol = yes
+loose-validate_password.length = ${password_min_length}
+loose-validate_password.policy = MEDIUM
+loose-validate_password.mixed_case_count = 1
+loose-validate_password.number_count = 1
+loose-validate_password.special_char_count = 1
+log_error_verbosity = 2
+slow_query_log = ON
+long_query_time = 1
+EOF
+
+systemctl enable --now mysqld
+
+ADMIN_PW=$(get_or_create db/admin_password)
+RW_PW=$(get_or_create db/app_rw_password)
+RO_PW=$(get_or_create db/app_ro_password)
+EXP_PW=$(get_or_create db/exporter_password)
+
+TMP_PW=$(grep 'temporary password' /var/log/mysqld.log | tail -1 | awk '{print $NF}')
+mysql --connect-expired-password -uroot -p"$TMP_PW" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$ADMIN_PW';"
+
+umask 077
+cat > /root/.my.cnf <<EOF
+[client]
+user=root
+password=$ADMIN_PW
+EOF
+
+# ---------- policy, schema, roles (least privilege) ----------
+mysql <<SQL
+SET PERSIST validate_password.length = ${password_min_length};
+SET PERSIST validate_password.policy = 'MEDIUM';
+SET PERSIST validate_password.special_char_count = 1;
+
+CREATE DATABASE IF NOT EXISTS parking;
+-- the schema is owned by admin; app_rw only gets DML, so it cannot DROP or ALTER
+CREATE TABLE IF NOT EXISTS parking.items (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  description TEXT NOT NULL,
+  created_at DATETIME NOT NULL,
+  attachment_key VARCHAR(300) NULL,
+  attachment_name VARCHAR(200) NULL,
+  attachment_type VARCHAR(100) NULL
+);
+
+CREATE USER IF NOT EXISTS 'admin'@'$APP_HOSTS'  IDENTIFIED BY '$ADMIN_PW';
+CREATE USER IF NOT EXISTS 'app_rw'@'$APP_HOSTS' IDENTIFIED BY '$RW_PW' WITH MAX_USER_CONNECTIONS 50;
+CREATE USER IF NOT EXISTS 'app_ro'@'$APP_HOSTS' IDENTIFIED BY '$RO_PW' WITH MAX_USER_CONNECTIONS 10;
+CREATE USER IF NOT EXISTS 'exporter'@'localhost' IDENTIFIED BY '$EXP_PW' WITH MAX_USER_CONNECTIONS 3;
+
+GRANT ALL PRIVILEGES ON parking.* TO 'admin'@'$APP_HOSTS';
+GRANT SELECT, INSERT, UPDATE, DELETE ON parking.* TO 'app_rw'@'$APP_HOSTS';
+GRANT SELECT ON parking.* TO 'app_ro'@'$APP_HOSTS';
+GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+
+# ---------- ops scripts and the nightly backup timer (backup_cron_utc) ----------
+mkdir -p /opt/parking/ops /etc/parking
+echo "${backup_sh}"      | base64 -d | gunzip > /opt/parking/ops/backup.sh
+echo "${restore_sh}"     | base64 -d | gunzip > /opt/parking/ops/restore.sh
+echo "${healthcheck_sh}" | base64 -d | gunzip > /opt/parking/ops/healthcheck.sh
+chmod 750 /opt/parking/ops/*.sh
+
+cat > /etc/parking/backup.env <<EOF
+BACKUP_BUCKET=$BUCKET
+DB_NAME=parking
+MYSQL_DEFAULTS=/root/.my.cnf
+HOME=/root
+EOF
+
+cat > /etc/systemd/system/parking-backup.service <<'EOF'
+[Unit]
+Description=Parking permits MySQL backup to S3
+After=mysqld.service network-online.target
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/parking/backup.env
+ExecStart=/opt/parking/ops/backup.sh
+EOF
+
+cat > /etc/systemd/system/parking-backup.timer <<'EOF'
+[Unit]
+Description=Nightly Parking permits backup (variant backup_cron_utc 49 3 * * *)
+[Timer]
+OnCalendar=${backup_on_calendar}
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+
+# ---------- exporters for Prometheus ----------
+NODE_EXP=1.8.2
+MYSQL_EXP=0.16.0
+cd /tmp
+curl -sSfL -o ne.tgz "https://github.com/prometheus/node_exporter/releases/download/v$NODE_EXP/node_exporter-$NODE_EXP.linux-amd64.tar.gz"
+curl -sSfL -o me.tgz "https://github.com/prometheus/mysqld_exporter/releases/download/v$MYSQL_EXP/mysqld_exporter-$MYSQL_EXP.linux-amd64.tar.gz"
+tar xzf ne.tgz && tar xzf me.tgz
+install -m 755 node_exporter-$NODE_EXP.linux-amd64/node_exporter /usr/local/bin/
+install -m 755 mysqld_exporter-$MYSQL_EXP.linux-amd64/mysqld_exporter /usr/local/bin/
+useradd --system --no-create-home --shell /sbin/nologin exporter || true
+
+cat > /etc/parking/exporter.cnf <<EOF
+[client]
+user=exporter
+password=$EXP_PW
+socket=/var/lib/mysql/mysql.sock
+EOF
+chown exporter /etc/parking/exporter.cnf && chmod 400 /etc/parking/exporter.cnf
+
+cat > /etc/systemd/system/node_exporter.service <<'EOF'
+[Unit]
+Description=Prometheus node exporter
+[Service]
+User=exporter
+ExecStart=/usr/local/bin/node_exporter
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/mysqld_exporter.service <<'EOF'
+[Unit]
+Description=Prometheus MySQL exporter
+After=mysqld.service
+[Service]
+User=exporter
+ExecStart=/usr/local/bin/mysqld_exporter --config.my-cnf=/etc/parking/exporter.cnf
+Restart=always
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now parking-backup.timer node_exporter mysqld_exporter
+echo "bootstrap done $(date -u +%FT%TZ)"

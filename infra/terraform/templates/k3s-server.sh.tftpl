@@ -1,0 +1,76 @@
+#!/bin/bash
+# k3s server bootstrap (rendered by Terraform): control plane + Traefik ingress.
+# The join token is generated here and stored only in SSM Parameter Store.
+set -euo pipefail
+exec > >(tee -a /var/log/parking-bootstrap.log) 2>&1
+echo "bootstrap start $(date -u +%FT%TZ)"
+
+PREFIX="${prefix}"
+REGION="${region}"
+ECR_REGISTRY="${ecr_registry}"
+NS="$PREFIX"
+
+param() { aws ssm get-parameter --region "$REGION" --with-decryption --name "/$PREFIX/$1" --query Parameter.Value --output text; }
+put() { aws ssm put-parameter --region "$REGION" --type SecureString --overwrite --name "/$PREFIX/$1" --value "$2" >/dev/null; }
+
+TOKEN_HDR="X-aws-ec2-metadata-token: $(curl -sS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')"
+AZ=$(curl -sS -H "$TOKEN_HDR" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+PUBLIC_IP=$(curl -sS -H "$TOKEN_HDR" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
+NODE="$PREFIX-server"
+hostnamectl set-hostname "$NODE"
+
+TOKEN=$(param k3s/token)
+if [ "$TOKEN" = "PLACEHOLDER" ]; then
+  TOKEN=$(openssl rand -hex 32)
+  put k3s/token "$TOKEN"
+fi
+
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=v1.31 K3S_TOKEN="$TOKEN" sh -s - server \
+  --node-name "$NODE" \
+  --node-label "topology.kubernetes.io/zone=$AZ" \
+  --node-label "node-role.$PREFIX/ingress=true" \
+  --write-kubeconfig-mode 644 \
+  --tls-san "$PUBLIC_IP"
+
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+until kubectl get nodes >/dev/null 2>&1; do sleep 5; done
+
+# helm for the monitoring and logging charts
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+
+kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
+
+# ---------- ECR pull secret: tokens expire after 12 h, so refresh every 6 h ----------
+cat > /usr/local/bin/ecr-pull-secret.sh <<EOF
+#!/bin/bash
+set -euo pipefail
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+PW=\$(aws ecr get-login-password --region $REGION)
+kubectl -n $NS create secret docker-registry ecr-pull \
+  --docker-server=$ECR_REGISTRY --docker-username=AWS --docker-password="\$PW" \
+  --dry-run=client -o yaml | kubectl apply -f -
+EOF
+chmod 755 /usr/local/bin/ecr-pull-secret.sh
+
+cat > /etc/systemd/system/ecr-pull-secret.service <<'EOF'
+[Unit]
+Description=Refresh the ECR image pull secret
+After=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ecr-pull-secret.sh
+EOF
+cat > /etc/systemd/system/ecr-pull-secret.timer <<'EOF'
+[Unit]
+Description=Refresh the ECR pull secret every 6 hours
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=6h
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now ecr-pull-secret.timer
+/usr/local/bin/ecr-pull-secret.sh || true
+
+echo "bootstrap done $(date -u +%FT%TZ)"
