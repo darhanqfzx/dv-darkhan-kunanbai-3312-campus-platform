@@ -27,6 +27,18 @@ jobs:
       - name: shellcheck ops and CI scripts
         run: shellcheck ops/*.sh scripts/*.sh
 
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive -diff
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
   gitleaks:
     runs-on: ubuntu-latest
     steps:

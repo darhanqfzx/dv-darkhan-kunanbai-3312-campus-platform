@@ -1,0 +1,30 @@
+#!/bin/bash
+# k3s agent bootstrap (rendered by Terraform): waits for the server's token in
+# SSM, then joins the cluster. Second node of the k3s-2-nodes variant.
+set -euo pipefail
+exec > >(tee -a /var/log/parking-bootstrap.log) 2>&1
+echo "bootstrap start $(date -u +%FT%TZ)"
+
+PREFIX="${prefix}"
+REGION="${region}"
+SERVER_IP="${server_ip}"
+
+param() { aws ssm get-parameter --region "$REGION" --with-decryption --name "/$PREFIX/$1" --query Parameter.Value --output text; }
+
+TOKEN_HDR="X-aws-ec2-metadata-token: $(curl -sS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')"
+AZ=$(curl -sS -H "$TOKEN_HDR" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+NODE="$PREFIX-agent"
+hostnamectl set-hostname "$NODE"
+
+for i in $(seq 1 90); do
+  TOKEN=$(param k3s/token)
+  [ "$TOKEN" != "PLACEHOLDER" ] && curl -sk -o /dev/null "https://$SERVER_IP:6443/ping" && break
+  echo "waiting for k3s server ($i)"; sleep 10
+done
+[ "$TOKEN" != "PLACEHOLDER" ] || { echo "no k3s token in SSM"; exit 1; }
+
+curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL=v1.31 K3S_URL="https://$SERVER_IP:6443" K3S_TOKEN="$TOKEN" sh -s - agent \
+  --node-name "$NODE" \
+  --node-label "topology.kubernetes.io/zone=$AZ"
+
+echo "bootstrap done $(date -u +%FT%TZ)"

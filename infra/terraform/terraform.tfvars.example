@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+# Everything else has variant defaults in variables.tf.
+admin_cidr = "203.0.113.10/32" # your public IP: curl -s https://checkip.amazonaws.com
