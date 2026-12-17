@@ -1,5 +1,6 @@
-# Starting point only: lint + tests. Extending it (build, security scans,
-# push to a registry, deploy, rollback) is part of your project.
+# CI on every pull request and on main: lint + tests, image build, and the
+# security gates of the project. Every job here is a required check on main,
+# so a failing gate blocks the merge.
 name: ci
 
 on:
@@ -23,3 +24,67 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # scan the whole history, not just the last commit
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.txt --strict
+
+  iac-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Trivy
+        run: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      - name: trivy config (Dockerfile, Terraform, Kubernetes manifests)
+        run: trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore .
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t dv-darkhan-kunanbai-3312-app:${{ github.sha }} .
+      - name: Image size
+        run: docker image ls dv-darkhan-kunanbai-3312-app --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+      - name: Install Trivy
+        run: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+      - name: Trivy image scan (fails on HIGH/CRITICAL)
+        run: >-
+          trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
+          --ignorefile .trivyignore dv-darkhan-kunanbai-3312-app:${{ github.sha }}
+
+  password-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Start the app (SQLite, local storage)
+        run: |
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export DB_URL=sqlite:///./ci.db STORAGE_BACKEND=local BUCKET=./ci-uploads
+          export PASSWORD_MIN_LENGTH=12 PASSWORD_REQUIRE_SYMBOL=yes
+          nohup uvicorn app.main:app --port 8000 > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
+      - name: Weak passwords must fail, strong must pass
+        run: bash scripts/check-password-policy.sh http://127.0.0.1:8000
