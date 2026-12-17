@@ -56,6 +56,10 @@ password=$ADMIN_PW
 EOF
 
 # ---------- policy, schema, roles (least privilege) ----------
+# the RPM normally installs validate_password on first start; make sure it is there
+if ! mysql -N -e "SELECT 1 FROM mysql.component WHERE component_urn='file://component_validate_password'" | grep -q 1; then
+  mysql -e "INSTALL COMPONENT 'file://component_validate_password';"
+fi
 mysql <<SQL
 SET PERSIST validate_password.length = ${password_min_length};
 SET PERSIST validate_password.policy = 'MEDIUM';
