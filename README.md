@@ -24,6 +24,31 @@ description = zone and validity), deployed and operated on AWS (Learner Lab,
 | backup_cron_utc | `49 3 * * *` | backup CronJob / timer |
 | backup_retention_days | 14 | S3 lifecycle rule on the backup bucket |
 
+## Operations
+
+| Script | What it does |
+|---|---|
+| `ops/backup.sh` | `mysqldump` of the `parking` database, gzip, upload to the backup bucket (instance role, no keys). Scheduled on the DB VM by a systemd timer at `49 3 * * *` UTC; the bucket lifecycle deletes dumps after 14 days. |
+| `ops/restore.sh` | Restores the newest (or a given) dump from S3, into the same database or into a test database (`-t`). |
+| `ops/healthcheck.sh` | Checks `/healthz` and `/readyz` through the ingress and, with `-m`, MySQL. Exit 1 when anything fails. |
+
+All scripts use `set -euo pipefail`, print usage with `-h`, and return non-zero exit codes on failure (2 = bad usage).
+
+### Troubleshooting: the app is down
+
+```bash
+ops/healthcheck.sh -u http://<ingress-host>          # which probe fails?
+kubectl -n dv-darkhan-kunanbai-3312 get pods -o wide # CrashLoopBackOff? Pending? on which node?
+kubectl -n dv-darkhan-kunanbai-3312 describe pod <pod>   # events: probes, image pull, scheduling
+kubectl -n dv-darkhan-kunanbai-3312 logs deploy/parking --tail=50   # JSON logs, look at request_id / exc
+kubectl -n dv-darkhan-kunanbai-3312 rollout undo deploy/parking     # bad release -> previous ReplicaSet
+kubectl get nodes; sudo journalctl -u k3s -n 100     # node NotReady? k3s service on the server
+# on the DB VM (SSM Session Manager, no SSH):
+sudo systemctl status mysqld; sudo ss -tlnp | grep 3306; sudo ops/healthcheck.sh -m
+sudo journalctl -u parking-backup.service -n 50      # did the nightly backup run?
+curl -s http://<ingress-host>/readyz                 # {"checks":{"db":false}} -> DB or network (security group)
+```
+
 ---
 
 ## Template documentation

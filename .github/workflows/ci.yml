@@ -24,6 +24,8 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q
+      - name: shellcheck ops and CI scripts
+        run: shellcheck ops/*.sh scripts/*.sh
 
   gitleaks:
     runs-on: ubuntu-latest
