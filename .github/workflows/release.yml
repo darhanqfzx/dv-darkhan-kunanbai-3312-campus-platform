@@ -1,0 +1,35 @@
+# Release: pushing a tag vX.Y.Z creates a GitHub Release (notes from
+# CHANGELOG.md) and deploys the image tagged vX.Y.Z to "prod". The prod
+# environment has a required reviewer, so the deploy waits for approval.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  github-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the GitHub Release from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          awk -v v="${TAG#v}" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md" > notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
+
+  deploy-prod:
+    needs: github-release
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      tag: ${{ github.ref_name }}
+      ref: ${{ github.ref_name }}
+      environment: prod
+    secrets: inherit

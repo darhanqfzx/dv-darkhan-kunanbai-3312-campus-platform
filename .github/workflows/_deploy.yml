@@ -1,0 +1,105 @@
+# Reusable deploy: build + push the image (immutable tag) to ECR, then run
+# ops/deploy.sh on the k3s server through SSM Run Command. deploy.sh waits for
+# the rollout and runs `kubectl rollout undo` by itself if it fails.
+#
+# Cloud auth (Learner Lab limitation, ADR 0003): Learner Lab cannot create an
+# OIDC role, so short-lived session credentials (AWS_ACCESS_KEY_ID,
+# AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, valid ~4 h) are pasted into the
+# repository secrets at the start of a session and deleted at the end.
+name: _deploy
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "image tag: git SHA or vX.Y.Z (never latest)"
+        type: string
+        required: true
+      ref:
+        description: "git ref whose k8s/ manifests are applied"
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      build:
+        description: "build and push the image (false for a rollback to an existing tag)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  PREFIX: dv-darkhan-kunanbai-3312
+  AWS_REGION: us-east-1
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency: deploy-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push ${{ inputs.tag }}
+        if: inputs.build
+        env:
+          REPO: ${{ steps.ecr.outputs.registry }}/dv-darkhan-kunanbai-3312-app
+          TAG: ${{ inputs.tag }}
+        run: |
+          if aws ecr describe-images --repository-name "$PREFIX-app" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "image $TAG already in ECR (tags are immutable), not rebuilding"
+          else
+            docker build -t "$REPO:$TAG" .
+            docker push "$REPO:$TAG"
+          fi
+          aws ecr describe-images --repository-name "$PREFIX-app" --image-ids imageTag="$TAG" \
+            --query 'imageDetails[0].[imageTags,imageDigest,imageSizeInBytes]' --output text
+
+      - name: Check that the image exists
+        if: ${{ !inputs.build }}
+        run: aws ecr describe-images --repository-name "$PREFIX-app" --image-ids imageTag="${{ inputs.tag }}" --output table
+
+      - name: Deploy through SSM Run Command on the k3s server
+        env:
+          TAG: ${{ inputs.tag }}
+          REF: ${{ inputs.ref }}
+        run: |
+          id=$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=$PREFIX-k3s-server" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[0].Instances[0].InstanceId' --output text)
+          [ -n "$id" ] && [ "$id" != "None" ] || { echo "k3s server is not running"; exit 1; }
+          script="export HOME=/root; curl -sSfL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${REF}/ops/deploy.sh -o /tmp/deploy.sh && bash /tmp/deploy.sh -t ${TAG} -s ${REF}"
+          jq -n --arg c "$script" '{commands: [$c], executionTimeout: ["900"]}' > params.json
+          cmd=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
+            --comment "deploy $TAG" --parameters file://params.json --query Command.CommandId --output text)
+          echo "SSM command $cmd on $id"
+          for i in $(seq 1 120); do
+            status=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$id" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) sleep 5 ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$cmd" --instance-id "$id" --query StandardOutputContent --output text
+          aws ssm get-command-invocation --command-id "$cmd" --instance-id "$id" --query StandardErrorContent --output text | tail -20
+          echo "status: $status"
+          [ "$status" = "Success" ]
+
+      - name: Smoke test through the ingress
+        run: |
+          ip=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=$PREFIX-k3s-server" "Name=instance-state-name,Values=running" \
+            --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+          curl -fsS "http://$ip/readyz"
+          curl -fsS "http://$ip/info"

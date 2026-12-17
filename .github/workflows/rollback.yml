@@ -1,0 +1,31 @@
+# Rollback in one workflow run: redeploy an earlier image tag (a git SHA or
+# vX.Y.Z already in ECR) with the manifests of that same commit. No build.
+# The same can be done by hand on the server:
+#   kubectl -n dv-darkhan-kunanbai-3312 rollout undo deploy/dv-darkhan-kunanbai-3312-app
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "tag to go back to (git SHA or vX.Y.Z)"
+        required: true
+      environment:
+        description: "staging or prod"
+        required: true
+        default: prod
+        type: choice
+        options: [staging, prod]
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      tag: ${{ inputs.tag }}
+      ref: ${{ inputs.tag }}
+      environment: ${{ inputs.environment }}
+      build: false
+    secrets: inherit
