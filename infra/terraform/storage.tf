@@ -104,7 +104,7 @@ resource "aws_ecr_lifecycle_policy" "app" {
 # generated on the VMs at boot (db passwords, k3s token) or by
 # ops/sync-secrets.sh (SECRET_KEY) and are never in git, tfvars or state.
 locals {
-  secret_names = ["db/admin_password", "db/app_rw_password", "db/app_ro_password", "db/exporter_password", "app/secret_key", "k3s/token"]
+  secret_names = ["db/admin_password", "db/app_rw_password", "db/app_ro_password", "db/exporter_password", "app/secret_key", "k3s/token", "grafana/admin_password"]
 }
 
 resource "aws_ssm_parameter" "secret" {

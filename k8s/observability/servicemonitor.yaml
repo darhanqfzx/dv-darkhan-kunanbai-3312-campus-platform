@@ -1,0 +1,12 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: dv-darkhan-kunanbai-3312-app
+  namespace: dv-darkhan-kunanbai-3312
+spec:
+  selector:
+    matchLabels: { app: dv-darkhan-kunanbai-3312-app }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

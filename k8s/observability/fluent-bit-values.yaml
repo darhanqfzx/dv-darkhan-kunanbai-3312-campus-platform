@@ -1,0 +1,36 @@
+# Helm values for fluent/fluent-bit: one pod per node, ships every pod's
+# container log to CloudWatch Logs (logging_stack cloud-logging-fluentbit).
+# AWS access comes from the node's instance role (IMDSv2, hop limit 2).
+fullnameOverride: dv-darkhan-kunanbai-3312-fluent-bit
+resources:
+  requests: { cpu: 20m, memory: 32Mi }
+  limits: { memory: 96Mi }
+tolerations:
+  - operator: Exists # also on the control-plane node
+config:
+  inputs: |
+    [INPUT]
+        Name              tail
+        Tag               kube.*
+        Path              /var/log/containers/*.log
+        multiline.parser  cri
+        Mem_Buf_Limit     10MB
+        Skip_Long_Lines   On
+        Refresh_Interval  10
+  filters: |
+    [FILTER]
+        Name                kubernetes
+        Match               kube.*
+        Merge_Log           On
+        Keep_Log            Off
+        K8S-Logging.Parser  On
+        Labels              Off
+        Annotations         Off
+  outputs: |
+    [OUTPUT]
+        Name                cloudwatch_logs
+        Match               kube.*
+        region              us-east-1
+        log_group_name      /dv-darkhan-kunanbai-3312/pods
+        log_stream_prefix   pod-
+        auto_create_group   false
