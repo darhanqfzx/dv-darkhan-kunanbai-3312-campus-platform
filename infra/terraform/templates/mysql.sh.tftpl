@@ -90,6 +90,7 @@ mkdir -p /opt/parking/ops /etc/parking
 echo "${backup_sh}"      | base64 -d | gunzip > /opt/parking/ops/backup.sh
 echo "${restore_sh}"     | base64 -d | gunzip > /opt/parking/ops/restore.sh
 echo "${healthcheck_sh}" | base64 -d | gunzip > /opt/parking/ops/healthcheck.sh
+echo "${rotate_sh}"      | base64 -d | gunzip > /opt/parking/ops/rotate-db-password.sh
 chmod 750 /opt/parking/ops/*.sh
 
 cat > /etc/parking/backup.env <<EOF

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dv-darkhan-kunanbai-3312-app
+  namespace: dv-darkhan-kunanbai-3312
+  labels: { app: dv-darkhan-kunanbai-3312-app }
+spec:
+  selector: { app: dv-darkhan-kunanbai-3312-app }
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

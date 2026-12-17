@@ -97,6 +97,7 @@ resource "aws_instance" "db" {
     backup_sh           = base64gzip(file("${path.module}/../../ops/backup.sh"))
     restore_sh          = base64gzip(file("${path.module}/../../ops/restore.sh"))
     healthcheck_sh      = base64gzip(file("${path.module}/../../ops/healthcheck.sh"))
+    rotate_sh           = base64gzip(file("${path.module}/../../ops/rotate-db-password.sh"))
   }))
   user_data_replace_on_change = true
 

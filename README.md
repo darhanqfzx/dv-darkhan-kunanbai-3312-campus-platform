@@ -40,8 +40,8 @@ All scripts use `set -euo pipefail`, print usage with `-h`, and return non-zero 
 ops/healthcheck.sh -u http://<ingress-host>          # which probe fails?
 kubectl -n dv-darkhan-kunanbai-3312 get pods -o wide # CrashLoopBackOff? Pending? on which node?
 kubectl -n dv-darkhan-kunanbai-3312 describe pod <pod>   # events: probes, image pull, scheduling
-kubectl -n dv-darkhan-kunanbai-3312 logs deploy/parking --tail=50   # JSON logs, look at request_id / exc
-kubectl -n dv-darkhan-kunanbai-3312 rollout undo deploy/parking     # bad release -> previous ReplicaSet
+kubectl -n dv-darkhan-kunanbai-3312 logs deploy/dv-darkhan-kunanbai-3312-app --tail=50   # JSON logs, look at request_id / exc
+kubectl -n dv-darkhan-kunanbai-3312 rollout undo deploy/dv-darkhan-kunanbai-3312-app     # bad release -> previous ReplicaSet
 kubectl get nodes; sudo journalctl -u k3s -n 100     # node NotReady? k3s service on the server
 # on the DB VM (SSM Session Manager, no SSH):
 sudo systemctl status mysqld; sudo ss -tlnp | grep 3306; sudo ops/healthcheck.sh -m

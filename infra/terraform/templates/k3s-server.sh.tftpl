@@ -18,6 +18,7 @@ AZ=$(curl -sS -H "$TOKEN_HDR" http://169.254.169.254/latest/meta-data/placement/
 PUBLIC_IP=$(curl -sS -H "$TOKEN_HDR" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
 NODE="$PREFIX-server"
 hostnamectl set-hostname "$NODE"
+dnf install -y git
 
 TOKEN=$(param k3s/token)
 if [ "$TOKEN" = "PLACEHOLDER" ]; then
