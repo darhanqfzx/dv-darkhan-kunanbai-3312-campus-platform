@@ -86,3 +86,30 @@ def test_secrets_from_files(tmp_path, monkeypatch):
     assert s.secret_key == GOOD_KEY
     assert s.db_url == "postgresql+psycopg://app_rw:p%40ss%2Fword@db:5432/campus"
     assert s.db_engine == "postgresql"
+
+
+# --- variant dv-darkhan-kunanbai-3312: password min length 12, symbol required ---
+VARIANT_WEAK = ["Short1!aA", "NoSymbolPassw0rd", "nouppercase1!xx", "NOLOWERCASE1!XX", "password123"]
+VARIANT_STRONG = ["Parking-Permit-2026!", "Str0ng!Passw0rd#2026"]
+
+
+@pytest.mark.parametrize("pw", VARIANT_WEAK)
+def test_variant_rejects_weak(client, pw):
+    assert client.post("/api/admin/check-password", json={"password": pw}).json()["ok"] is False
+
+
+@pytest.mark.parametrize("pw", VARIANT_STRONG)
+def test_variant_accepts_strong(client, pw):
+    body = client.post("/api/admin/check-password", json={"password": pw}).json()
+    assert body["ok"] is True
+    assert body["min_length"] == 12
+    assert body["require_symbol"] is True
+
+
+def test_symbol_rule_can_be_switched_off():
+    assert check_password("NoSymbolPassw0rd", 12, require_symbol=False)["ok"] is True
+    assert check_password("NoSymbolPassw0rd", 12, require_symbol=True)["ok"] is False
+
+
+def test_app_name_is_variant_theme(client):
+    assert client.get("/info").json()["app"] == "Parking permits"
