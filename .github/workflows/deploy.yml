@@ -1,0 +1,23 @@
+# CD: every merge to main is built, pushed to ECR with the git SHA as tag and
+# deployed to the cluster ("staging" environment, no approval).
+# The repository variable DEPLOY_ENABLED=true turns it on while the stack
+# exists (the platform is destroyed between sessions to save credits).
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      tag: ${{ github.sha }}
+      ref: ${{ github.sha }}
+      environment: staging
+    secrets: inherit
