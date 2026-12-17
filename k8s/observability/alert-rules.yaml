@@ -1,0 +1,51 @@
+# Variant thresholds: alert_error_rate_pct = 2, alert_p95_ms = 700
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: dv-darkhan-kunanbai-3312-app-alerts
+  namespace: dv-darkhan-kunanbai-3312
+spec:
+  groups:
+    - name: dv-darkhan-kunanbai-3312-app
+      rules:
+        - alert: ParkingHighErrorRate
+          expr: |
+            100 * sum(rate(http_requests_total{namespace="dv-darkhan-kunanbai-3312", status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="dv-darkhan-kunanbai-3312"}[5m])), 1e-9) > 2
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "5xx error rate above 2 % for 2 minutes"
+            description: "{{ $value | printf \"%.1f\" }} % of requests return 5xx."
+        - alert: ParkingHighLatencyP95
+          expr: |
+            1000 * histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="dv-darkhan-kunanbai-3312"}[5m]))) > 700
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "p95 latency above 700 ms for 5 minutes"
+            description: "p95 is {{ $value | printf \"%.0f\" }} ms."
+        - alert: ParkingPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="dv-darkhan-kunanbai-3312"}[15m]) > 2
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ $labels.pod }} restarted more than twice in 15 minutes"
+        - alert: ParkingAppDown
+          expr: sum(up{namespace="dv-darkhan-kunanbai-3312", service="dv-darkhan-kunanbai-3312-app"}) < 1 or absent(up{namespace="dv-darkhan-kunanbai-3312", service="dv-darkhan-kunanbai-3312-app"})
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "no app pod is being scraped"
+        - alert: ParkingMySQLDown
+          expr: mysql_up{job="mysqld"} == 0 or up{job="mysqld"} == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "MySQL on the DB VM is down or not reachable"
+        - alert: ParkingDBDiskAlmostFull
+          expr: 100 * (1 - node_filesystem_avail_bytes{job="mysql-vm-node", mountpoint="/"} / node_filesystem_size_bytes{job="mysql-vm-node", mountpoint="/"}) > 85
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "DB VM disk more than 85 % used"

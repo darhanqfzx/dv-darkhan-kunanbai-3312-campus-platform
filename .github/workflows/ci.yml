@@ -48,6 +48,9 @@ jobs:
           curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
           kubectl kustomize k8s/app > rendered.yaml
           ./kubeconform -strict -summary -kubernetes-version 1.31.0 rendered.yaml
+          kubectl kustomize k8s/observability > observability.yaml
+          ./kubeconform -strict -summary -ignore-missing-schemas -kubernetes-version 1.31.0 observability.yaml
+          python3 -c "import json; d=json.load(open('k8s/observability/dashboards/parking-red.json')); print(d['title'], len(d['panels']), 'panels')"
 
   gitleaks:
     runs-on: ubuntu-latest

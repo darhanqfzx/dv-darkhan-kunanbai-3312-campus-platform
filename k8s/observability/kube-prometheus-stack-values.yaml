@@ -1,0 +1,87 @@
+# Helm values for prometheus-community/kube-prometheus-stack
+# (Prometheus, Alertmanager, Grafana, node-exporter, kube-state-metrics).
+fullnameOverride: dv-darkhan-kunanbai-3312-kps
+
+# k3s does not expose these components as separate targets
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+      limits: { memory: 900Mi }
+    # pick up ServiceMonitors / PrometheusRules from any namespace and label
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    # the MySQL VM is outside the cluster: scrape its exporters directly
+    additionalScrapeConfigs:
+      - job_name: mysql-vm-node
+        static_configs:
+          - targets: ["10.230.20.10:9100"]
+            labels: { instance: dv-darkhan-kunanbai-3312-mysql, role: db }
+      - job_name: mysqld
+        static_configs:
+          - targets: ["10.230.20.10:9104"]
+            labels: { instance: dv-darkhan-kunanbai-3312-mysql, role: db }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+
+grafana:
+  admin:
+    existingSecret: dv-darkhan-kunanbai-3312-grafana
+    userKey: admin-user
+    passwordKey: admin-password
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana"
+      serve_from_sub_path: true
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /grafana
+    pathType: Prefix
+    hosts: []
+  # Grafana reads the reporting role app_ro (SELECT only) for the permits panel
+  envValueFrom:
+    APP_RO_PASSWORD:
+      secretKeyRef: { name: dv-darkhan-kunanbai-3312-grafana, key: app-ro-password }
+  additionalDataSources:
+    - name: parking-mysql (app_ro)
+      uid: parking-mysql
+      type: mysql
+      url: 10.230.20.10:3306
+      user: app_ro
+      jsonData: { database: parking }
+      secureJsonData:
+        password: $APP_RO_PASSWORD
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
