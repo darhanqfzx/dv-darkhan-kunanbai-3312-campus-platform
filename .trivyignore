@@ -1,2 +1,13 @@
-# Accepted Trivy findings, one ID per line, each with a reason and a review date.
-# (none yet)
+# Accepted Trivy findings. Each has a reason; review before the project ends.
+#
+# AWS-0104 (CRITICAL) "unrestricted egress": egress is limited to TCP 80/443
+# (plus anything inside the VPC). Nodes must reach AWS APIs (ECR, S3, SSM,
+# CloudWatch), OS mirrors and GitHub releases, whose IPs are not fixed, so the
+# destination cannot be narrower than 0.0.0.0/0 without paid VPC endpoints.
+AWS-0104
+AVD-AWS-0104
+# AWS-0132 (HIGH) "bucket not encrypted with a customer managed key": both
+# buckets use SSE-S3 (AES256) and block public access. A KMS CMK costs
+# $1/month per key and is not needed for course data; documented in ADR 0004.
+AWS-0132
+AVD-AWS-0132

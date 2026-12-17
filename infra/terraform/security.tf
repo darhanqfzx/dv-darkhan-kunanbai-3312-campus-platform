@@ -86,12 +86,37 @@ resource "aws_vpc_security_group_ingress_rule" "db_exporters" {
   to_port                      = 9104
 }
 
-# --- egress: all nodes may reach the internet (through NAT for private ones) ---
-resource "aws_vpc_security_group_egress_rule" "all" {
-  for_each          = { server = aws_security_group.server.id, agent = aws_security_group.agent.id, db = aws_security_group.db.id }
+# --- egress: HTTPS/HTTP out (packages, ECR, S3, SSM, CloudWatch; through NAT
+# for private subnets) and anything inside the VPC (cluster, DNS, MySQL) ---
+locals {
+  egress_sgs = { server = aws_security_group.server.id, agent = aws_security_group.agent.id, db = aws_security_group.db.id }
+}
+
+resource "aws_vpc_security_group_egress_rule" "https" {
+  for_each          = local.egress_sgs
   security_group_id = each.value
-  description       = "outbound (packages, ECR, S3, SSM, CloudWatch)"
+  description       = "HTTPS out: AWS APIs, ECR, package and release downloads"
   cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "http" {
+  for_each          = local.egress_sgs
+  security_group_id = each.value
+  description       = "HTTP out: OS package mirrors"
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+}
+
+resource "aws_vpc_security_group_egress_rule" "vpc" {
+  for_each          = local.egress_sgs
+  security_group_id = each.value
+  description       = "anything inside the VPC: cluster traffic, DNS resolver, MySQL"
+  cidr_ipv4         = var.vpc_cidr
   ip_protocol       = "-1"
 }
 
