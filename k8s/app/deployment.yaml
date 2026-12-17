@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dv-darkhan-kunanbai-3312-app
+  namespace: dv-darkhan-kunanbai-3312
+  labels: { app: dv-darkhan-kunanbai-3312-app }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels: { app: dv-darkhan-kunanbai-3312-app }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # never go below the current number of ready pods
+      maxSurge: 1
+  template:
+    metadata:
+      labels: { app: dv-darkhan-kunanbai-3312-app }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      imagePullSecrets:
+        - name: ecr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app: dv-darkhan-kunanbai-3312-app }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: app
+          image: app-image # set by kustomize (ECR repo + git SHA or semver tag)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: { name: dv-darkhan-kunanbai-3312-app-config }
+            - configMapRef: { name: dv-darkhan-kunanbai-3312-app-runtime } # BUCKET, APP_VERSION, GIT_SHA (written by ops/deploy.sh)
+          env:
+            - name: DB_PASSWORD_FILE
+              value: /run/secrets/app/db-password
+            - name: SECRET_KEY_FILE
+              value: /run/secrets/app/secret-key
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /app/data
+          resources:
+            requests: { cpu: 100m, memory: 160Mi }
+            limits: { cpu: 500m, memory: 320Mi }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop: # let the ingress drop the endpoint before uvicorn stops
+              exec: { command: ["sleep", "5"] }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: secrets
+          secret:
+            secretName: dv-darkhan-kunanbai-3312-app-secrets
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+        - name: data
+          emptyDir: {}

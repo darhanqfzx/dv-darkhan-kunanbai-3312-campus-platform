@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dv-darkhan-kunanbai-3312-app
+  namespace: dv-darkhan-kunanbai-3312
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: dv-darkhan-kunanbai-3312-app }

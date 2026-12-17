@@ -1,0 +1,20 @@
+# Non-secret configuration (12-factor env). Secrets come from the Secret
+# dv-darkhan-kunanbai-3312-app-secrets, created from SSM Parameter Store by ops/sync-secrets.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dv-darkhan-kunanbai-3312-app-config
+  namespace: dv-darkhan-kunanbai-3312
+data:
+  APP_NAME: "Parking permits"
+  APP_OWNER: "Darkhan Kunanbai (s23068152)"
+  LOG_LEVEL: "INFO"
+  LOG_FORMAT: "json"
+  # variant: password_min_length 12, password_require_symbol yes
+  PASSWORD_MIN_LENGTH: "12"
+  PASSWORD_REQUIRE_SYMBOL: "yes"
+  STORAGE_BACKEND: "s3"
+  AWS_DEFAULT_REGION: "us-east-1"
+  # self-hosted MySQL VM in the private db subnet; the app connects as app_rw
+  DB_URL: "mysql+pymysql://app_rw:${DB_PASSWORD}@10.230.20.10:3306/parking"
+  # CLICKHOUSE_URL is not set: clickhouse_required = no

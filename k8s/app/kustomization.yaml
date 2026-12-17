@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+images:
+  - name: app-image
+    newName: ECR_REPOSITORY # replaced by ops/deploy.sh with the Terraform output
+    newTag: GIT_SHA         # replaced by ops/deploy.sh: git SHA (main) or vX.Y.Z (release)
