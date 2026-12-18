@@ -161,6 +161,9 @@ password=$EXP_PW
 socket=/var/lib/mysql/mysql.sock
 EOF
 chown exporter /etc/parking/exporter.cnf && chmod 400 /etc/parking/exporter.cnf
+# /etc/parking was created under umask 077 (0700): let the exporter user traverse it
+# (seen live: mysqld_exporter failed to start). Files inside stay root-only.
+chmod 711 /etc/parking
 
 cat > /etc/systemd/system/node_exporter.service <<'EOF'
 [Unit]
