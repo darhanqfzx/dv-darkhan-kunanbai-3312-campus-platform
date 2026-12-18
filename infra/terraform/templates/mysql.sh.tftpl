@@ -3,6 +3,9 @@
 # variant password policy, least-privilege roles, exporters and nightly backups.
 # Passwords are generated here and stored only in SSM Parameter Store.
 set -euo pipefail
+# cloud-init runs user data without HOME, so the mysql client would not read
+# /root/.my.cnf (seen live: ERROR 1045 using password: NO)
+export HOME=/root
 exec > >(tee -a /var/log/parking-bootstrap.log) 2>&1
 echo "bootstrap start $(date -u +%FT%TZ)"
 
