@@ -29,12 +29,12 @@ output "ecr_repository_url" {
 
 output "backup_bucket" {
   description = "S3 bucket with MySQL dumps (lifecycle: 14 days)."
-  value       = aws_s3_bucket.backups.id
+  value       = local.backups_bucket
 }
 
 output "uploads_bucket" {
   description = "S3 bucket for attachments (STORAGE_BACKEND=s3)."
-  value       = aws_s3_bucket.uploads.id
+  value       = local.uploads_bucket
 }
 
 output "ssm_parameters" {
