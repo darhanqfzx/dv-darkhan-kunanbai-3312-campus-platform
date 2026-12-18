@@ -49,7 +49,19 @@ grafana:
     passwordKey: admin-password
   resources:
     requests: { cpu: 50m, memory: 128Mi }
-    limits: { memory: 256Mi }
+    limits: { memory: 512Mi }
+  # The default 1 s probe timeout was too short on a busy t3.medium: Grafana
+  # flapped out of the Service endpoints and /grafana fell through to the app
+  # (seen live). Give it 5 s and more tries before it is restarted.
+  readinessProbe:
+    httpGet: { path: /api/health, port: grafana }
+    timeoutSeconds: 5
+    failureThreshold: 6
+  livenessProbe:
+    httpGet: { path: /api/health, port: grafana }
+    initialDelaySeconds: 60
+    timeoutSeconds: 5
+    failureThreshold: 10
   grafana.ini:
     server:
       root_url: "%(protocol)s://%(domain)s/grafana"
