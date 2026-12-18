@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Fixed
+Found during the first live AWS session:
+- S3 buckets are created by `ops/s3-bucket.sh`, because the Learner Lab SCP denies the object lock read of `aws_s3_bucket` (#19).
+- MySQL bootstrap waits for the instance role credentials and stops on an empty password (#20).
+- MySQL bootstrap sets `HOME`, so the client reads `/root/.my.cnf` (#21).
+- `mysqld_exporter` can read its config under `/etc/parking` (#22).
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
