@@ -6,15 +6,46 @@ locals {
   bucket_suffix = substr(sha1(data.aws_caller_identity.me.account_id), 0, 8)
 }
 
-# ---------- S3: database backups (variant backup_retention_days = 14) ----------
-resource "aws_s3_bucket" "backups" {
-  bucket        = "${var.prefix}-backups-${local.bucket_suffix}"
-  force_destroy = true # teardown at the end of each session
-  tags          = { Name = "${var.prefix}-backups" }
+# ---------- S3 buckets ----------
+# The aws_s3_bucket resource always reads the object lock configuration, which the
+# Learner Lab service control policy denies (403 AccessDenied). The two buckets are
+# therefore created and deleted by ops/s3-bucket.sh; every setting below (lifecycle,
+# versioning, encryption, public access block) is still a normal Terraform resource.
+# On destroy the script deletes all object versions first (like force_destroy).
+locals {
+  bucket_names = {
+    backups = "${var.prefix}-backups-${local.bucket_suffix}"
+    uploads = "${var.prefix}-uploads-${local.bucket_suffix}"
+  }
 }
 
+resource "terraform_data" "bucket" {
+  for_each = local.bucket_names
+
+  input = {
+    name   = each.value
+    tag    = "${var.prefix}-${each.key}"
+    script = abspath("${path.module}/../../ops/s3-bucket.sh")
+  }
+
+  provisioner "local-exec" {
+    command = "${self.input.script} create ${self.input.name} ${self.input.tag}"
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = "${self.input.script} destroy ${self.input.name}"
+  }
+}
+
+locals {
+  backups_bucket = terraform_data.bucket["backups"].output.name
+  uploads_bucket = terraform_data.bucket["uploads"].output.name
+}
+
+# backups: variant backup_retention_days = 14
 resource "aws_s3_bucket_lifecycle_configuration" "backups" {
-  bucket = aws_s3_bucket.backups.id
+  bucket = local.backups_bucket
   rule {
     id     = "expire-dumps-${var.backup_retention_days}d"
     status = "Enabled"
@@ -25,15 +56,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
   }
 }
 
-# ---------- S3: attachments uploaded through the app ----------
-resource "aws_s3_bucket" "uploads" {
-  bucket        = "${var.prefix}-uploads-${local.bucket_suffix}"
-  force_destroy = true
-  tags          = { Name = "${var.prefix}-uploads" }
-}
-
+# uploads: attachments uploaded through the app
 resource "aws_s3_bucket_lifecycle_configuration" "uploads" {
-  bucket = aws_s3_bucket.uploads.id
+  bucket = local.uploads_bucket
   rule {
     id     = "old-versions"
     status = "Enabled"
@@ -45,11 +70,11 @@ resource "aws_s3_bucket_lifecycle_configuration" "uploads" {
 
 # common settings for both buckets: private, encrypted, versioned
 locals {
-  buckets = { backups = aws_s3_bucket.backups.id, uploads = aws_s3_bucket.uploads.id }
+  buckets = { backups = local.backups_bucket, uploads = local.uploads_bucket }
 }
 
 resource "aws_s3_bucket_public_access_block" "backups" {
-  bucket                  = aws_s3_bucket.backups.id
+  bucket                  = local.backups_bucket
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -57,7 +82,7 @@ resource "aws_s3_bucket_public_access_block" "backups" {
 }
 
 resource "aws_s3_bucket_public_access_block" "uploads" {
-  bucket                  = aws_s3_bucket.uploads.id
+  bucket                  = local.uploads_bucket
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true

@@ -90,7 +90,7 @@ resource "aws_instance" "db" {
   }
 
   user_data = templatefile("${path.module}/templates/mysql.sh.tftpl", merge(local.common_tpl, {
-    bucket              = aws_s3_bucket.backups.id
+    bucket              = local.backups_bucket
     password_min_length = var.password_min_length
     backup_on_calendar  = local.backup_on_calendar
     app_cidr            = "10.230.%"
