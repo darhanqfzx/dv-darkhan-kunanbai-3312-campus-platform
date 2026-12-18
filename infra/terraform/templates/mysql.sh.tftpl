@@ -15,7 +15,22 @@ param() { aws ssm get-parameter --region "$REGION" --with-decryption --name "/$P
 put() { aws ssm put-parameter --region "$REGION" --type SecureString --overwrite --name "/$PREFIX/$1" --value "$2" >/dev/null; }
 # 20 random alphanumerics + "-Pk7_" => upper, lower, digit and symbol, length 25 (>= 12)
 genpw() { echo "$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 20)-Pk7_"; }
-get_or_create() { local v; v=$(param "$1"); if [ "$v" = "PLACEHOLDER" ]; then v=$(genpw); put "$1" "$v"; fi; echo "$v"; }
+# fail loudly: an empty password must never reach MySQL
+get_or_create() {
+  local v
+  v=$(param "$1") || { echo "cannot read /$PREFIX/$1 from SSM" >&2; exit 1; }
+  if [ "$v" = "PLACEHOLDER" ]; then v=$(genpw); put "$1" "$v"; fi
+  [ -n "$v" ] || { echo "empty value for /$PREFIX/$1" >&2; exit 1; }
+  echo "$v"
+}
+
+# At first boot the instance role credentials can appear a little after
+# cloud-init starts (seen live: NoCredentials). Wait up to 5 minutes.
+for i in $(seq 1 60); do
+  aws sts get-caller-identity --region "$REGION" >/dev/null 2>&1 && break
+  echo "waiting for instance role credentials ($i/60)"; sleep 5
+done
+aws sts get-caller-identity --region "$REGION" >/dev/null
 
 hostnamectl set-hostname "$PREFIX-mysql"
 
@@ -44,6 +59,7 @@ ADMIN_PW=$(get_or_create db/admin_password)
 RW_PW=$(get_or_create db/app_rw_password)
 RO_PW=$(get_or_create db/app_ro_password)
 EXP_PW=$(get_or_create db/exporter_password)
+for v in "$ADMIN_PW" "$RW_PW" "$RO_PW" "$EXP_PW"; do [ -n "$v" ] || { echo "a database password is empty, stopping" >&2; exit 1; }; done
 
 TMP_PW=$(grep 'temporary password' /var/log/mysqld.log | tail -1 | awk '{print $NF}')
 mysql --connect-expired-password -uroot -p"$TMP_PW" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$ADMIN_PW';"
